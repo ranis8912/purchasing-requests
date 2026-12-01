@@ -245,6 +245,11 @@ table.table { width: 100%; border-collapse: collapse; }
 .timeline li:last-child::before { display: none; }
 .timeline li::after { content: ""; position: absolute; left: 1px; top: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); border: 3px solid var(--ges-teal); }
 .timeline li:last-child::after { border-color: var(--primary); background: var(--primary); }
+.changes { list-style: none; margin: 6px 0 0; padding: 8px 10px; background: var(--surface-2); border-radius: 8px; font-size: 12px; display: grid; gap: 4px; }
+.changes li { overflow-wrap: anywhere; }
+.changes__field { font-weight: 600; color: var(--text-2); }
+.changes__old { color: var(--danger); }
+.changes__new { color: var(--ok); font-weight: 600; }
 .alert { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 10px; font-size: 13px; }
 .alert-danger { background: var(--danger-bg); color: var(--danger); }
 .alert-ok { background: var(--ok-bg); color: var(--ok); }

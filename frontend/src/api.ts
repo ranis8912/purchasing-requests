@@ -34,6 +34,7 @@ export type RequestDetail = RequestSummary & {
   previous_po: string | null;
   capital_project_number: string | null;
   capital_cost_center: string | null;
+  ip_number: string | null;
   legal_review: boolean | null;
   end_date: string;
   agreement_signed: boolean;
@@ -48,9 +49,23 @@ export type RequestDetail = RequestSummary & {
   po_email_error: string | null;
   po_email_sent_at: string | null;
   updated_at: string;
-  attachments: { id: number; file_name: string; size_bytes: number; category: "agreement" | "supporting" | "po"; uploaded_at: string }[];
-  history: { old_status: string | null; new_status: string; changed_by: string; changed_at: string; note: string | null }[];
+  attachments: Attachment[];
+  history: {
+    old_status: string | null; new_status: string; changed_by: string; changed_at: string; note: string | null;
+    changes: { field: string; old: string | null; new: string | null }[];
+    email_status: "Pending" | "Sent" | "Failed" | null; // email to the requester for Info Needed / Rejected
+  }[];
 };
+
+export type Attachment = {
+  id: number; file_name: string; size_bytes: number; category: "agreement" | "supporting" | "po"; uploaded_at: string;
+  removed_at: string | null; // removed by the requester while editing; kept for the history
+};
+
+// Keep in step with backend/app/models.py
+export const STATUSES = ["Pending Review", "Info Needed", "Resubmitted", "PO Issued", "Rejected"];
+export const OPEN_STATUSES = ["Pending Review", "Info Needed", "Resubmitted"];
+export const SEND_BACK_STATUSES = ["Info Needed", "Rejected"]; // emailed to the requester, who can edit and resubmit
 
 export type LookupStatus = {
   counts: Record<string, number>;
@@ -98,6 +113,16 @@ export const submitRequest = (payload: object, agreement: File[], supporting: Fi
   agreement.forEach((f) => fd.append("agreement_files", f));
   supporting.forEach((f) => fd.append("supporting_files", f));
   return api<RequestDetail>("/api/requests", { method: "POST", body: fd });
+};
+/** The requester edits a request Purchasing sent back, and resubmits it. */
+export const resubmitRequest = (n: string, payload: object, agreement: File[], supporting: File[], removeIds: number[], note: string) => {
+  const fd = new FormData();
+  fd.append("payload", JSON.stringify(payload));
+  fd.append("remove_attachment_ids", JSON.stringify(removeIds));
+  if (note.trim()) fd.append("note", note.trim());
+  agreement.forEach((f) => fd.append("agreement_files", f));
+  supporting.forEach((f) => fd.append("supporting_files", f));
+  return api<RequestDetail>(`/api/requests/${encodeURIComponent(n)}`, { method: "PUT", body: fd });
 };
 export const updateStatus = (n: string, status: string, note: string) =>
   api<RequestDetail>(`/api/requests/${encodeURIComponent(n)}/status`, { method: "PATCH", body: JSON.stringify({ status, note: note || null }) });

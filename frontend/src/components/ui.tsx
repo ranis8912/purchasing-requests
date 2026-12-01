@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  AlertCircle, CheckCircle2, CircleDot, Clock, FileCheck2, HelpCircle, Inbox, Search, XCircle, type LucideIcon,
+  AlertCircle, CheckCircle2, CircleDot, Clock, FileCheck2, HelpCircle, Inbox, RotateCcw, XCircle, type LucideIcon,
 } from "lucide-react";
 import { getMe } from "../api";
 
@@ -13,12 +13,9 @@ export function useMe() {
 /* ---------- Status badge: colour + icon + label, never colour alone ---------- */
 const STATUS: Record<string, { cls: string; icon: LucideIcon }> = {
   "Pending Review": { cls: "badge-info", icon: CircleDot },
-  "In Review": { cls: "badge-info", icon: Search },
   "Info Needed": { cls: "badge-warn", icon: HelpCircle },
-  "PO/Req Created": { cls: "badge-ok", icon: FileCheck2 },
+  Resubmitted: { cls: "badge-info", icon: RotateCcw },
   "PO Issued": { cls: "badge-ok", icon: FileCheck2 },
-  "Contract Signed": { cls: "badge-ok", icon: FileCheck2 },
-  Closed: { cls: "badge-neutral", icon: CheckCircle2 },
   Rejected: { cls: "badge-danger", icon: XCircle },
 };
 

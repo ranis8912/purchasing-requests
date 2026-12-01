@@ -1,8 +1,9 @@
 """API request/response shapes."""
+import json
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from .models import HIGH_VALUE_AMOUNT, URGENT_REASONS
 
@@ -20,9 +21,11 @@ class RequestIn(BaseModel):
     previous_po: str | None = Field(default=None, max_length=50)
     is_capital_project: bool
     capital_project_number: str | None = Field(default=None, pattern=r"^\d{9}$")
-    project_number: str = Field(pattern=r"^\d{9}$")
-    cost_center: str = Field(pattern=r"^\d{4}$")
-    capital_cost_center: str | None = Field(default=None, pattern=r"^\d{4}$")
+    # Capital projects: OPEX number (project_number) and task / cost center are optional, stored as "" when blank.
+    project_number: str = Field(default="", pattern=r"^(\d{9})?$")
+    cost_center: str = Field(default="", pattern=r"^(\d{4})?$")
+    capital_cost_center: str | None = Field(default=None, pattern=r"^\d{2}$")
+    ip_number: str | None = None  # capital projects only; no format or length limit
 
     supplier_name: str = Field(min_length=2, max_length=200)
     start_date: date
@@ -44,11 +47,17 @@ class RequestIn(BaseModel):
         elif not (self.previous_po or "").strip():
             raise ValueError("Previous PO is required for a PO extension / add-on")
         if not self.is_capital_project:
-            self.capital_project_number = self.capital_cost_center = None
+            self.capital_project_number = self.capital_cost_center = self.ip_number = None
         elif not (self.capital_project_number or "").strip():
             raise ValueError("Capital project number is required for a capital project")
         elif not self.capital_cost_center:
             raise ValueError("Capital task / cost center is required for a capital project")
+        elif not (self.ip_number or "").strip():
+            raise ValueError("IP number is required for a capital project")
+        if not self.is_capital_project and not self.project_number:
+            raise ValueError("Project number is required")
+        if not self.is_capital_project and not self.cost_center:
+            raise ValueError("Task / cost center is required")
         if self.end_date < self.start_date:
             raise ValueError("End date is before start date")
         if not self.agreement_signed:
@@ -75,6 +84,13 @@ class AttachmentOut(BaseModel):
     size_bytes: int
     category: str
     uploaded_at: datetime
+    removed_at: datetime | None
+
+
+class Change(BaseModel):
+    field: str
+    old: str | None
+    new: str | None
 
 
 class HistoryOut(BaseModel):
@@ -84,6 +100,13 @@ class HistoryOut(BaseModel):
     changed_by: str
     changed_at: datetime
     note: str | None
+    changes: list[Change] = []
+    email_status: str | None
+
+    @field_validator("changes", mode="before")
+    @classmethod
+    def _parse(cls, v):
+        return json.loads(v) if isinstance(v, str) else v or []
 
 
 class RequestSummary(BaseModel):
@@ -113,6 +136,7 @@ class RequestDetail(RequestSummary):
     previous_po: str | None
     capital_project_number: str | None
     capital_cost_center: str | None
+    ip_number: str | None
     legal_review: bool | None
     end_date: date
     agreement_signed: bool

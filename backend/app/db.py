@@ -51,6 +51,7 @@ def init_db() -> None:
 
     Base.metadata.create_all(engine)
     _add_missing_columns()
+    _retire_statuses()
 
 
 def _add_missing_columns() -> None:
@@ -65,9 +66,29 @@ def _add_missing_columns() -> None:
         ("requests", "po_email_status"): "VARCHAR(10)",
         ("requests", "po_email_error"): "TEXT",
         ("requests", "po_email_sent_at"): "DATETIME",
+        ("attachments", "removed_at"): "DATETIME",
+        ("requests", "ip_number"): "TEXT",
+        ("status_history", "changes"): "TEXT",
+        ("status_history", "email_status"): "VARCHAR(10)",
     }
     with engine.begin() as conn:
         for (table, column), ddl in added.items():
             cols = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
             if column not in cols:
                 conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+
+def _retire_statuses() -> None:
+    """Move requests off statuses that no longer exist: PO Issued if a PO was issued, else Pending Review.
+    The move is logged in each request's history."""
+    from sqlalchemy import select
+
+    from .models import RETIRED_STATUSES, PurchaseRequest, StatusHistory
+
+    with SessionLocal() as db:
+        for r in db.scalars(select(PurchaseRequest).where(PurchaseRequest.status.in_(RETIRED_STATUSES))):
+            new = "PO Issued" if r.po_number else "Pending Review"
+            db.add(StatusHistory(request_id=r.id, old_status=r.status, new_status=new, changed_by="system",
+                                 note=f"The '{r.status}' status was retired"))
+            r.status = new
+        db.commit()

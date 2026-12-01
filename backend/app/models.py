@@ -11,8 +11,14 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-STATUSES = ["Pending Review", "In Review", "Info Needed", "PO/Req Created", "PO Issued", "Contract Signed", "Closed", "Rejected"]
-OPEN_STATUSES = ["Pending Review", "In Review", "Info Needed"]
+STATUSES = ["Pending Review", "Info Needed", "Resubmitted", "PO Issued", "Rejected"]
+OPEN_STATUSES = ["Pending Review", "Info Needed", "Resubmitted"]
+# Purchasing sends the request back: the note is emailed to the requester, who can then edit and resubmit.
+SEND_BACK_STATUSES = ["Info Needed", "Rejected"]
+# Set by the app, not picked by hand: PO Issued by "Issue final PO", Resubmitted by the requester's edit.
+AUTOMATIC_STATUSES = ["PO Issued", "Resubmitted"]
+# Removed 2026-12-01; rows still on them are moved at startup (db._retire_statuses).
+RETIRED_STATUSES = ["In Review", "PO/Req Created", "Contract Signed", "Closed"]
 EMAIL_STATUSES = ["Pending", "Sent", "Failed"]
 URGENT_REASONS = ["Late PO Request", "Commercial Deadline", "Past Due Payment(s)", "Project / Service Deadline",
                   "Business Critical/Continuity"]
@@ -39,9 +45,10 @@ class PurchaseRequest(Base):
     previous_po: Mapped[str | None] = mapped_column(String(50))
     is_capital_project: Mapped[bool] = mapped_column(Boolean)
     capital_project_number: Mapped[str | None] = mapped_column(String(50))
-    project_number: Mapped[str] = mapped_column(String(9), index=True)
-    cost_center: Mapped[str] = mapped_column(String(4))  # Task / Cost Center
-    capital_cost_center: Mapped[str | None] = mapped_column(String(4))  # Capital Task / Cost Center
+    project_number: Mapped[str] = mapped_column(String(9), index=True)  # shown as "OPEX number" for capital; "" when blank
+    cost_center: Mapped[str] = mapped_column(String(4))  # Task / Cost Center; optional ("") for capital
+    capital_cost_center: Mapped[str | None] = mapped_column(String(4))  # Capital Task / Cost Center (2 digits)
+    ip_number: Mapped[str | None] = mapped_column(Text)  # capital projects only; free text, no length limit
 
     # Supplier requisition detail
     supplier_name: Mapped[str] = mapped_column(String(200), index=True)
@@ -90,6 +97,8 @@ class Attachment(Base):
     size_bytes: Mapped[int] = mapped_column(Integer)
     category: Mapped[str] = mapped_column(String(20), default="supporting")  # agreement | supporting | po
     uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Set when the requester removes the file while editing. The file is kept for the history.
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     request: Mapped[PurchaseRequest] = relationship(back_populates="attachments")
 
@@ -104,6 +113,10 @@ class StatusHistory(Base):
     changed_by: Mapped[str] = mapped_column(String(320))
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     note: Mapped[str | None] = mapped_column(Text)
+    # JSON list of {"field", "old", "new"} for a requester's edit (files: old/new = removed/added name)
+    changes: Mapped[str | None] = mapped_column(Text)
+    # Email to the requester for Info Needed / Rejected: Pending | Sent | Failed
+    email_status: Mapped[str | None] = mapped_column(String(10))
 
     request: Mapped[PurchaseRequest] = relationship(back_populates="history")
 

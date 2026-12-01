@@ -33,14 +33,14 @@ def graph_calls(monkeypatch):
 
 
 def make_request(size: int):
-    att = SimpleNamespace(file_name="sow.pdf", blob_path="x/y.pdf", category="agreement")
+    att = SimpleNamespace(file_name="sow.pdf", blob_path="x/y.pdf", category="agreement", removed_at=None)
     return SimpleNamespace(
         request_number="PR-2026-0001", supplier_name="Acme", project_number="012345678", cost_center="0410",
         amount=1000.0, requester_email="a@ges.com", requester_name="A", approver_email="ap@ges.com",
         approver_name="Approver", po_recipients=None, is_po_extension=False, previous_po=None,
-        is_capital_project=False, capital_project_number=None, capital_cost_center=None, legal_review=None, start_date="2026-01-01", end_date="2026-12-31",
+        is_capital_project=False, capital_project_number=None, capital_cost_center=None, ip_number=None, legal_review=None, start_date="2026-01-01", end_date="2026-12-31",
         agreement_signed=False, signature_date=None, is_urgent=False, urgent_reason=None,
-        description="<b>x</b>", attachments=[att],
+        description="<b>x</b>", attachments=[att], status="Pending Review", history=[],
     ), b"%PDF-" + b"0" * size
 
 
@@ -112,7 +112,7 @@ def test_admin_cc_added_after_requester_without_duplicates(graph_calls, monkeypa
 
 def test_po_email_goes_to_requester_and_po_recipients_only(graph_calls, monkeypatch):
     r, data = make_request(10)
-    r.attachments.append(SimpleNamespace(file_name="PO-4500123.pdf", blob_path="x/po.pdf", category="po"))
+    r.attachments.append(SimpleNamespace(file_name="PO-4500123.pdf", blob_path="x/po.pdf", category="po", removed_at=None))
     r.po_number, r.po_recipients = "4500123", "ap@ges.com, A@ges.com, ap@ges.com"
     monkeypatch.setattr(email.storage, "get", lambda c, p: data)
     email.send_po_email(r, note="Thanks")

@@ -51,10 +51,21 @@ def test_validation(client):
     assert ok(is_po_extension=True, previous_po="PO12345") == 201
     assert ok(is_capital_project=True) == 422
     for bad in ["CP-1", "12345678", "1234567890"]:  # capital project number: exactly 9 digits
-        assert ok(is_capital_project=True, capital_project_number=bad, capital_cost_center="0520") == 422, bad
-    assert ok(is_capital_project=True, capital_project_number="098765432") == 422  # needs capital task / cost center
-    assert ok(is_capital_project=True, capital_project_number="098765432", capital_cost_center="12a4") == 422
-    assert ok(is_capital_project=True, capital_project_number="098765432", capital_cost_center="0520") == 201
+        assert ok(is_capital_project=True, capital_project_number=bad, capital_cost_center="52", ip_number="IP-1") == 422, bad
+    assert ok(is_capital_project=True, capital_project_number="098765432", ip_number="IP-1") == 422  # needs capital task / cost center
+    for bad in ["0520", "5", "5a"]:  # capital task / cost center: exactly 2 digits
+        assert ok(is_capital_project=True, capital_project_number="098765432", capital_cost_center=bad, ip_number="IP-1") == 422, bad
+    assert ok(is_capital_project=True, capital_project_number="098765432", capital_cost_center="52") == 422  # needs IP number
+    long_ip = "IP " + "9" * 500  # no length or format limit
+    capital = submit(client, ALICE, is_capital_project=True, capital_project_number="098765432", capital_cost_center="52", ip_number=long_ip)
+    assert capital.status_code == 201 and capital.json()["ip_number"] == long_ip
+    # Capital: OPEX number (project number) and task / cost center are optional, but checked when given
+    cap = dict(is_capital_project=True, capital_project_number="098765432", capital_cost_center="52", ip_number="IP-1")
+    blank = submit(client, ALICE, project_number="", cost_center="", **cap)
+    assert blank.status_code == 201 and blank.json()["project_number"] == "" and blank.json()["cost_center"] == ""
+    assert ok(project_number="123", **cap) == 422
+    assert ok(cost_center="12", **cap) == 422
+    assert ok(cost_center="") == 422  # still required when not capital
     # Legal / procurement review: required at $250,000 and above
     assert ok(amount=250000) == 422
     assert ok(amount=250000, legal_review=False) == 201
@@ -83,9 +94,9 @@ def test_validation(client):
 def test_hidden_answers_are_cleared(client):
     body = submit(client, ALICE, is_po_extension=False, previous_po="PO999", agreement_signed=False,
                   signature_date="2026-01-01", is_urgent=False, urgent_reason="Commercial Deadline",
-                  is_capital_project=False, capital_cost_center="0520", amount=1000, legal_review=True).json()
+                  is_capital_project=False, capital_cost_center="52", ip_number="IP-1", amount=1000, legal_review=True).json()
     assert body["previous_po"] is None and body["signature_date"] is None and body["urgent_reason"] is None
-    assert body["capital_cost_center"] is None and body["legal_review"] is None
+    assert body["capital_cost_center"] is None and body["ip_number"] is None and body["legal_review"] is None
 
 
 def test_requesters_only_see_their_own(client):
@@ -102,7 +113,7 @@ def test_requesters_only_see_their_own(client):
 def test_admin_actions(client):
     number = submit(client, ALICE).json()["request_number"]
     url = f"/api/requests/{number}"
-    assert client.patch(f"{url}/status", headers=ALICE, json={"status": "Closed"}).status_code == 403
+    assert client.patch(f"{url}/status", headers=ALICE, json={"status": "Rejected", "note": "x"}).status_code == 403
     assert client.patch(f"{url}/status", headers=ADMIN, json={"status": "Bogus"}).status_code == 422
     r = client.patch(f"{url}/status", headers=ADMIN, json={"status": "Info Needed", "note": "Need W-9"}).json()
     assert r["status"] == "Info Needed" and r["history"][-1]["note"] == "Need W-9"

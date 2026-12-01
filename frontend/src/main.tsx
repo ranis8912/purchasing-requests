@@ -30,6 +30,7 @@ const router = createBrowserRouter([
           { path: "/new", element: <NewRequest /> },
           { path: "/requests", element: <Requests /> },
           { path: "/requests/:number", element: <RequestDetail /> },
+          { path: "/requests/:number/edit", element: <NewRequest /> },
           { path: "/admin", element: <Admin /> },
           { path: "*", element: <NotFound /> },
         ],

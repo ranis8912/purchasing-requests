@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, selectinload
 from ..auth import User, get_current_user, require_admin
 from ..config import get_settings
 from ..db import SessionLocal, get_db
-from ..models import NOT_LISTED_APPROVER, STATUSES, Attachment, PurchaseRequest, StatusHistory, utcnow
+from ..models import NOT_LISTED_APPROVER, SEND_BACK_STATUSES, STATUSES, Attachment, PurchaseRequest, StatusHistory, utcnow
 from ..schemas import NotesUpdate, RequestDetail, RequestIn, RequestSummary, StatusUpdate
 from ..services import email, lookups, recipients, storage
 
@@ -71,6 +71,88 @@ def _email_in_background(request_id: int, po_note: str | None = None, po: bool =
             _send_po_email(db, r, po_note) if po else _send_email(db, r)
 
 
+def _sent_back_in_background(history_id: int) -> None:
+    """Info Needed / Rejected email to the requester. The result shows on that timeline entry."""
+    with SessionLocal() as db:
+        h = db.get(StatusHistory, history_id)
+        if not h:
+            return
+        try:
+            email.send_sent_back_email(h.request, h.new_status, h.note or "")
+            h.email_status = "Sent"
+        except Exception:
+            log.exception("%s email failed for %s", h.new_status, h.request.request_number)
+            h.email_status = "Failed"
+        db.commit()
+
+
+def _parse_payload(payload: str) -> RequestIn:
+    try:
+        return RequestIn.model_validate(json.loads(payload))
+    except ValidationError as exc:
+        msgs = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'form'}: {e['msg']}" for e in exc.errors())
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, msgs) from exc
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Invalid form data") from exc
+
+
+def _approver_name(db: Session, data: RequestIn) -> str:
+    if data.approver_not_listed:
+        return NOT_LISTED_APPROVER
+    approver = lookups.find(db, "approvers", data.approver_email)
+    if not approver:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Approver is not on the approvers list")
+    return approver.label
+
+
+def _store(r: PurchaseRequest, category: str, uploads: list[tuple[str, bytes]]) -> None:
+    for name, content in uploads:
+        path = f"{r.request_number}/{uuid.uuid4().hex}{storage.extension(name)}"
+        storage.put(get_settings().blob_attachments_container, path, content, storage.content_type(name))
+        r.attachments.append(Attachment(file_name=name, blob_path=path, size_bytes=len(content), category=category))
+
+
+def _check_documents(data: RequestIn, agreement: int, supporting: int) -> None:
+    """Counts include files already on the request when it's being edited."""
+    s = get_settings()
+    if agreement > s.max_agreement_files:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Fully Executed Agreement: attach at most {s.max_agreement_files} files")
+    if supporting > s.max_supporting_files:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Supporting Documents: attach at most {s.max_supporting_files} files")
+    if data.agreement_signed and not agreement:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Attach the fully executed agreement")
+    if not agreement and not supporting:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Attach at least one document")
+
+
+# Fields logged in the edit history, in form order, with the label shown to people.
+TRACKED = {
+    "approver_email": "Approver", "po_recipients": "Additional PO recipients", "supplier_name": "Supplier",
+    "start_date": "Service start", "end_date": "Service end", "agreement_signed": "Agreement signed",
+    "signature_date": "Date of signature", "amount": "Total value", "legal_review": "Legal / procurement review",
+    "is_po_extension": "PO extension / add-on", "previous_po": "Previous PO", "is_capital_project": "Capital project",
+    "capital_project_number": "Capital project number", "capital_cost_center": "Capital task / cost center", "ip_number": "IP number",
+    "project_number": "Project / OPEX number", "cost_center": "Task / cost center", "is_urgent": "Urgent",
+    "urgent_reason": "Urgent reason", "description": "Description / notes",
+}
+FILE_LABELS = {"agreement": "Fully executed agreement", "supporting": "Supporting documents"}
+
+
+def _shown(r: PurchaseRequest) -> dict[str, str | None]:
+    """Tracked fields as display text, for comparing before and after an edit."""
+    def text(field: str, v) -> str | None:
+        if v is None or v == "":
+            return None
+        if isinstance(v, bool):
+            return "Yes" if v else "No"
+        if field == "amount":
+            return email.money(v)
+        if field == "approver_email":
+            return f"{r.approver_name} <{v}>"
+        return str(v)
+    return {f: text(f, getattr(r, f)) for f in TRACKED}
+
+
 async def _read_files(files: list[UploadFile], label: str, limit: int) -> list[tuple[str, bytes]]:
     s = get_settings()
     if len(files) > limit:
@@ -99,28 +181,12 @@ async def submit_request(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    try:
-        data = RequestIn.model_validate(json.loads(payload))
-    except ValidationError as exc:
-        msgs = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'form'}: {e['msg']}" for e in exc.errors())
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, msgs) from exc
-    except json.JSONDecodeError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Invalid form data") from exc
+    data = _parse_payload(payload)
     s = get_settings()
     agreement = await _read_files(agreement_files, "Fully Executed Agreement", s.max_agreement_files)
     supporting = await _read_files(supporting_files, "Supporting Documents", s.max_supporting_files)
-    if data.agreement_signed and not agreement:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Attach the fully executed agreement")
-    if not agreement and not supporting:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Attach at least one document")
-
-    if data.approver_not_listed:
-        approver_name = NOT_LISTED_APPROVER
-    else:
-        approver = lookups.find(db, "approvers", data.approver_email)
-        if not approver:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Approver is not on the approvers list")
-        approver_name = approver.label
+    _check_documents(data, len(agreement), len(supporting))
+    approver_name = _approver_name(db, data)
 
     r = PurchaseRequest(
         **data.model_dump(exclude={"po_recipients", "approver_not_listed"}),
@@ -130,11 +196,8 @@ async def submit_request(
         requester_email=user.email,
         requester_name=user.name,
     )
-    for category, uploads in (("agreement", agreement), ("supporting", supporting)):
-        for name, content in uploads:
-            path = f"{r.request_number}/{uuid.uuid4().hex}{storage.extension(name)}"
-            storage.put(s.blob_attachments_container, path, content, storage.content_type(name))
-            r.attachments.append(Attachment(file_name=name, blob_path=path, size_bytes=len(content), category=category))
+    _store(r, "agreement", agreement)
+    _store(r, "supporting", supporting)
     r.history.append(StatusHistory(old_status=None, new_status="Pending Review", changed_by=user.email))
     db.add(r)
     db.commit()
@@ -188,16 +251,89 @@ def download_attachment(number: str, attachment_id: int, user: User = Depends(ge
 
 
 @router.patch("/{number}/status", response_model=RequestDetail)
-def update_status(number: str, body: StatusUpdate, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+def update_status(number: str, body: StatusUpdate, background: BackgroundTasks = BackgroundTasks(),
+                  admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     if body.status not in STATUSES:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Status must be one of {STATUSES}")
     r = _get_visible(db, number, admin)
     if body.status == "PO Issued" and not r.po_number:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Use 'Issue final PO' to upload the PO first")
-    if body.status != r.status or body.note:
-        r.history.append(StatusHistory(old_status=r.status, new_status=body.status, changed_by=admin.email, note=body.note))
+    if body.status == "Resubmitted" and r.status != "Resubmitted":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Resubmitted is set when the requester edits the request")
+    note = (body.note or "").strip() or None
+    send_back = body.status in SEND_BACK_STATUSES
+    if send_back and not note:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            f"Add a note for the requester. It's emailed to them with '{body.status}'")
+    if body.status != r.status or note:
+        h = StatusHistory(old_status=r.status, new_status=body.status, changed_by=admin.email, note=note,
+                          email_status="Pending" if send_back else None)
+        r.history.append(h)
         r.status = body.status
         db.commit()
+        if send_back:
+            background.add_task(_sent_back_in_background, h.id)  # result shows on the timeline entry
+    return r
+
+
+@router.put("/{number}", response_model=RequestDetail)
+async def resubmit_request(
+    number: str,
+    payload: str = Form(...),
+    note: str | None = Form(default=None, max_length=2000),
+    remove_attachment_ids: str = Form(default="[]"),
+    agreement_files: list[UploadFile] = File(default=[]),
+    supporting_files: list[UploadFile] = File(default=[]),
+    background: BackgroundTasks = BackgroundTasks(),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The requester edits a request Purchasing sent back (Info Needed / Rejected) and resubmits it.
+    Every changed field and file is logged in the history; removed files are kept, not deleted."""
+    r = _get_visible(db, number, user)
+    if r.requester_email != user.email:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the requester can edit this request")
+    if r.status not in SEND_BACK_STATUSES:
+        raise HTTPException(status.HTTP_409_CONFLICT, "A request can be edited only after Purchasing sends it back (Info Needed or Rejected)")
+    data = _parse_payload(payload)
+    try:
+        remove_ids = {int(i) for i in json.loads(remove_attachment_ids)}
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Invalid list of files to remove") from exc
+    live = [a for a in r.attachments if a.removed_at is None and a.category != "po"]
+    if not remove_ids <= {a.id for a in live}:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "A file to remove isn't on this request")
+    s = get_settings()
+    agreement = await _read_files(agreement_files, "Fully Executed Agreement", s.max_agreement_files)
+    supporting = await _read_files(supporting_files, "Supporting Documents", s.max_supporting_files)
+    kept = [a for a in live if a.id not in remove_ids]
+    _check_documents(data, len(agreement) + sum(a.category == "agreement" for a in kept),
+                     len(supporting) + sum(a.category == "supporting" for a in kept))
+    approver_name = _approver_name(db, data)
+
+    before = _shown(r)
+    for field, value in data.model_dump(exclude={"po_recipients", "approver_not_listed"}).items():
+        setattr(r, field, value)
+    r.po_recipients = ", ".join(data.po_recipients) or None
+    r.approver_name = approver_name
+    after = _shown(r)
+    changes = [{"field": TRACKED[f], "old": before[f], "new": after[f]} for f in TRACKED if before[f] != after[f]]
+
+    now = utcnow()
+    for a in live:
+        if a.id in remove_ids:
+            a.removed_at = now
+            changes.append({"field": FILE_LABELS[a.category], "old": a.file_name, "new": None})
+    for category, uploads in (("agreement", agreement), ("supporting", supporting)):
+        _store(r, category, uploads)
+        changes += [{"field": FILE_LABELS[category], "old": None, "new": name} for name, _ in uploads]
+
+    r.history.append(StatusHistory(old_status=r.status, new_status="Resubmitted", changed_by=user.email,
+                                   note=(note or "").strip() or None, changes=json.dumps(changes)))
+    r.status, r.email_status, r.email_error = "Resubmitted", "Pending", None
+    db.commit()
+    log.info("Request %s resubmitted by %s (%d changes)", number, user.email, len(changes))
+    background.add_task(_email_in_background, r.id)  # same recipients as a new submission, marked RESUBMITTED
     return r
 
 

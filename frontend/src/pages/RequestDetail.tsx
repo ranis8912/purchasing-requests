@@ -1,12 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ChevronLeft, ExternalLink, FileCheck2, FileText, Mail, RefreshCw, Save } from "lucide-react";
-import { attachmentUrl, getRequest, issuePo, resendEmail, resendPoEmail, updateNotes, updateStatus, type RequestDetail as Detail } from "../api";
+import { AlertCircle, ChevronLeft, ExternalLink, FileCheck2, FileText, Mail, Pencil, RefreshCw, Save, XCircle } from "lucide-react";
+import {
+  attachmentUrl, getRequest, issuePo, resendEmail, resendPoEmail, SEND_BACK_STATUSES, STATUSES, updateNotes, updateStatus, type RequestDetail as Detail,
+} from "../api";
 import { dateTimePT, day, fileSize, money } from "../format";
 import { CapitalTag, Card, EmailBadge, Empty, ErrorBox, PageLoader, Spinner, StatusBadge, UrgentTag, useMe, useToast } from "../components/ui";
 
-const STATUSES = ["Pending Review", "In Review", "Info Needed", "PO/Req Created", "PO Issued", "Contract Signed", "Closed", "Rejected"];
 const yesNo = (b: boolean) => (b ? "Yes" : "No");
 
 function Dl({ items }: { items: [string, ReactNode][] }) {
@@ -89,7 +90,11 @@ function AdminPanel({ r }: { r: Detail }) {
     toast(msg);
   };
   const fail = (e: Error) => toast(e.message, true);
-  const statusMut = useMutation({ mutationFn: () => updateStatus(r.request_number, status, note), onSuccess: (u) => { setNote(""); done("Status updated")(u); }, onError: fail });
+  const sendBack = SEND_BACK_STATUSES.includes(status);
+  const statusMut = useMutation({
+    mutationFn: () => updateStatus(r.request_number, status, note),
+    onSuccess: (u) => { setNote(""); done(sendBack ? `${status}: emailing the requester` : "Status updated")(u); }, onError: fail,
+  });
   const notesMut = useMutation({ mutationFn: () => updateNotes(r.request_number, notes), onSuccess: done("Notes saved"), onError: fail });
   const emailMut = useMutation({
     mutationFn: () => resendEmail(r.request_number),
@@ -101,17 +106,21 @@ function AdminPanel({ r }: { r: Detail }) {
       <div className="field">
         <label htmlFor="status">Status</label>
         <select id="status" className="select" value={status} onChange={(e) => setStatus(e.target.value)}>
-          {STATUSES.filter((s) => s !== "PO Issued" || r.po_number).map((s) => <option key={s}>{s}</option>)}
+          {/* PO Issued comes from "Issue final PO" and Resubmitted from the requester's edit, so they can't be picked by hand. */}
+          {STATUSES.filter((s) => (s !== "PO Issued" || r.po_number) && (s !== "Resubmitted" || r.status === s)).map((s) => <option key={s}>{s}</option>)}
         </select>
       </div>
       <div className="field" style={{ marginTop: 12 }}>
-        <label htmlFor="note">Note for the timeline</label>
+        <label htmlFor="note">{sendBack ? "Note to the requester" : "Note for the timeline"}{sendBack && <span className="req" aria-hidden>*</span>}</label>
         <textarea id="note" className="textarea" style={{ minHeight: 70 }} value={note} onChange={(e) => setNote(e.target.value)}
-          placeholder={status === "Info Needed" ? "What's missing? e.g. W-9 and certificate of insurance" : "Optional"} />
+          placeholder={status === "Info Needed" ? "What's missing? e.g. W-9 and certificate of insurance"
+            : status === "Rejected" ? "Why? What should the requester change before resubmitting?" : "Optional"} />
+        {sendBack && <span className="field-hint">Emailed to the requester, who can then edit the request and resubmit it.</span>}
       </div>
       <button type="button" className="btn btn-primary" style={{ marginTop: 12, width: "100%" }}
-        disabled={statusMut.isPending || (status === r.status && !note.trim())} onClick={() => statusMut.mutate()}>
-        {statusMut.isPending ? <Spinner /> : <Save size={16} aria-hidden />} Update status
+        disabled={statusMut.isPending || !note.trim() && (sendBack || status === r.status)} onClick={() => statusMut.mutate()}>
+        {statusMut.isPending ? <Spinner /> : sendBack ? <Mail size={16} aria-hidden /> : <Save size={16} aria-hidden />}
+        {sendBack ? " Send back to requester" : " Update status"}
       </button>
 
       <hr style={{ border: 0, borderTop: "1px solid var(--border)", margin: "20px 0" }} />
@@ -133,6 +142,44 @@ function AdminPanel({ r }: { r: Detail }) {
         </button>
       </div>
     </Card>
+  );
+}
+
+/** Info Needed / Rejected: Purchasing's latest note, and the requester's way back in. */
+function SentBack({ r, canEdit }: { r: Detail; canEdit: boolean }) {
+  const last = [...r.history].reverse().find((h) => h.new_status === r.status && h.note);
+  const rejected = r.status === "Rejected";
+  return (
+    <div className={`alert ${rejected ? "alert-danger" : "alert-warn"}`} style={{ marginBottom: 20, alignItems: "center" }}>
+      {rejected ? <XCircle size={18} aria-hidden /> : <Mail size={18} aria-hidden />}
+      <div style={{ flex: 1 }}>
+        <strong>{rejected ? "Purchasing rejected this request." : "Purchasing needs more information."}</strong>
+        {last?.note && <div className="prose" style={{ marginTop: 4 }}>{last.note}</div>}
+        <div className="small" style={{ marginTop: 4, opacity: 0.85 }}>
+          {canEdit ? "Edit the request, add documents and resubmit it. Purchasing sees every change." : "Waiting on the requester to edit and resubmit."}
+        </div>
+      </div>
+      {canEdit && <Link to={`/requests/${r.request_number}/edit`} className="btn btn-primary btn-sm"><Pencil size={15} aria-hidden /> Edit and resubmit</Link>}
+    </div>
+  );
+}
+
+const FILE_FIELDS = ["Fully executed agreement", "Supporting documents"];
+
+/** What a resubmission changed: each field old → new; files added or removed. */
+function Changes({ changes }: { changes: Detail["history"][number]["changes"] }) {
+  if (!changes.length) return <div className="small muted" style={{ marginTop: 4 }}>Resubmitted with no changes</div>;
+  return (
+    <ul className="changes">
+      {changes.map((c, i) => (
+        <li key={i}>
+          <span className="changes__field">{c.field}</span>{" "}
+          {FILE_FIELDS.includes(c.field)
+            ? c.new !== null ? <>Added <span className="changes__new">{c.new}</span></> : <>Removed <s className="changes__old">{c.old}</s></>
+            : <><s className="changes__old">{c.old ?? "blank"}</s> → <span className="changes__new">{c.new ?? "blank"}</span></>}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -168,7 +215,10 @@ export default function RequestDetail() {
             {r.is_urgent && <UrgentTag reason={r.urgent_reason} />}
           </div>
           <h1 style={{ marginTop: 6 }}>{r.supplier_name}</h1>
-          <p>Project {r.project_number} · CC {r.cost_center} · Submitted {dateTimePT(r.submitted_at)} by {r.requester_name}</p>
+          <p>
+            {[r.project_number && `${r.is_capital_project ? "OPEX" : "Project"} ${r.project_number}`, r.cost_center && `CC ${r.cost_center}`,
+              `Submitted ${dateTimePT(r.submitted_at)} by ${r.requester_name}`].filter(Boolean).join(" · ")}
+          </p>
         </div>
         <div style={{ textAlign: "right" }}>
           <div style={{ fontSize: 28, fontWeight: 700, color: "var(--ges-navy-900)" }}>{money(r.amount)}</div>
@@ -182,11 +232,7 @@ export default function RequestDetail() {
           <div><strong>The email to Procurement failed.</strong> Use “Resend email” once the issue is fixed.<div className="small" style={{ marginTop: 4, opacity: 0.85 }}>{r.email_error}</div></div>
         </div>
       )}
-      {r.status === "Info Needed" && (
-        <div className="alert alert-warn" style={{ marginBottom: 20 }}>
-          <Mail size={18} aria-hidden /><div><strong>Procurement needs more information.</strong> Check the timeline below and reply to the Procurement email thread.</div>
-        </div>
-      )}
+      {SEND_BACK_STATUSES.includes(r.status) && <SentBack r={r} canEdit={r.requester_email === me?.email} />}
 
       <div className="grid grid-3-1">
         <div className="grid" style={{ alignContent: "start" }}>
@@ -214,8 +260,9 @@ export default function RequestDetail() {
               ["PO extension / add-on", yesNo(r.is_po_extension)], ["Previous PO", r.previous_po],
               ["Capital project", yesNo(r.is_capital_project)], ["Capital project number", r.capital_project_number],
               ["Capital task / cost center", r.capital_cost_center && <span className="mono">{r.capital_cost_center}</span>],
-              ["Project number", <span className="mono">{r.project_number}</span>],
-              ["Task / cost center", <span className="mono">{r.cost_center}</span>],
+              ["IP number", r.ip_number],
+              [r.is_capital_project ? "OPEX number" : "Project number", r.project_number && <span className="mono">{r.project_number}</span>],
+              ["Task / cost center", r.cost_center && <span className="mono">{r.cost_center}</span>],
             ]} />
           </Card>
           {r.description && <Card title="Description / notes"><div className="prose">{r.description}</div></Card>}
@@ -237,7 +284,7 @@ export default function RequestDetail() {
             </Card>
           )}
           {([["agreement", "Fully executed agreement"], ["supporting", "Supporting documents"]] as const).map(([cat, title]) => {
-            const docs = r.attachments.filter((a) => a.category === cat);
+            const docs = r.attachments.filter((a) => a.category === cat && !a.removed_at); // removed ones show in the timeline
             return (
               <Card key={cat} title={title} subtitle={`${docs.length} file${docs.length === 1 ? "" : "s"}`}>
                 {docs.length === 0 ? <p className="muted small" style={{ margin: 0 }}>None attached</p> : (
@@ -266,6 +313,12 @@ export default function RequestDetail() {
                   <div style={{ fontWeight: 600 }}>{h.old_status && h.old_status !== h.new_status ? `${h.old_status} → ${h.new_status}` : h.new_status}</div>
                   <div className="small muted">{dateTimePT(h.changed_at)} · {h.changed_by}</div>
                   {h.note && <div className="prose small" style={{ marginTop: 4, padding: "8px 10px", background: "var(--surface-2)", borderRadius: 8 }}>{h.note}</div>}
+                  {h.email_status && (
+                    <div className="small" style={{ marginTop: 4, color: h.email_status === "Failed" ? "var(--danger)" : "var(--text-3)" }}>
+                      {h.email_status === "Sent" ? "Emailed to the requester" : h.email_status === "Failed" ? "Email to the requester failed" : "Emailing the requester…"}
+                    </div>
+                  )}
+                  {h.new_status === "Resubmitted" && <Changes changes={h.changes} />}
                 </li>
               ))}
             </ol>

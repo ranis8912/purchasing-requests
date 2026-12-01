@@ -2,12 +2,10 @@ import { useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Download, FilePlus2, Search, SearchX } from "lucide-react";
-import { listRequests, type RequestSummary } from "../api";
+import { listRequests, OPEN_STATUSES, SEND_BACK_STATUSES, STATUSES, type RequestSummary } from "../api";
 import { datePT, day, money } from "../format";
 import { CapitalTag, EmailBadge, Empty, ErrorBox, StatusBadge, UrgentTag, useMe } from "../components/ui";
 
-const OPEN = ["Pending Review", "In Review", "Info Needed"];
-const STATUSES = ["Pending Review", "In Review", "Info Needed", "PO/Req Created", "PO Issued", "Contract Signed", "Closed", "Rejected"];
 type SortKey = "request_number" | "submitted_at" | "supplier_name" | "amount" | "status" | "start_date";
 
 export default function Requests() {
@@ -33,7 +31,8 @@ export default function Requests() {
   const visible = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const out = rows.filter((r) =>
-      (!status || (status === "open" ? OPEN.includes(r.status) : r.status === status)) &&
+      (!status || (status === "open" ? OPEN_STATUSES.includes(r.status)
+        : status === "sent-back" ? SEND_BACK_STATUSES.includes(r.status) : r.status === status)) &&
       (!urgent || r.is_urgent) &&
       (!needle || [r.request_number, r.supplier_name, r.project_number, r.cost_center, r.requester_name]
         .some((v) => v.toLowerCase().includes(needle))));
@@ -81,6 +80,7 @@ export default function Requests() {
           <select className="select" aria-label="Status" value={status} onChange={(e) => set("status", e.target.value)}>
             <option value="">All statuses</option>
             <option value="open">Open (any)</option>
+            <option value="sent-back">Sent back (Info Needed or Rejected)</option>
             {STATUSES.map((s) => <option key={s}>{s}</option>)}
           </select>
           <label className="small" style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -119,7 +119,7 @@ export default function Requests() {
                     <tr key={r.request_number} onClick={() => navigate(`/requests/${r.request_number}`)}>
                       <td><Link to={`/requests/${r.request_number}`} className="mono" onClick={(e) => e.stopPropagation()}>{r.request_number}</Link></td>
                       <td><div className="cell-title">{r.supplier_name}</div>{r.is_urgent && <UrgentTag reason={r.urgent_reason} />}</td>
-                      <td className="small"><span className="mono">{r.project_number}</span> · <span className="mono">{r.cost_center}</span></td>
+                      <td className="small"><span className="mono">{r.project_number || "—"}</span> · <span className="mono">{r.cost_center || "—"}</span></td>
                       {scope === "all" && <td>{r.requester_name}</td>}
                       <td className="num">{money(r.amount)}<div><CapitalTag capital={r.is_capital_project} /></div></td>
                       <td><StatusBadge status={r.status} />{r.po_number && <div className="small mono" style={{ marginTop: 4 }}>PO {r.po_number}</div>}{me?.is_admin && r.email_status === "Failed" && <div style={{ marginTop: 4 }}><EmailBadge status="Failed" /></div>}</td>

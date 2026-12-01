@@ -2,12 +2,10 @@ import { useMemo } from "react";
 import { Link, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ArrowRight, DollarSign, FilePlus2, FileText, Hourglass, MessageSquareWarning } from "lucide-react";
-import { listRequests, type RequestSummary } from "../api";
+import { ArrowRight, DollarSign, FilePlus2, FileText, Hourglass, MessageSquareWarning, RotateCcw } from "lucide-react";
+import { listRequests, OPEN_STATUSES as OPEN, SEND_BACK_STATUSES, type RequestSummary } from "../api";
 import { datePT, greeting, money, monthKeyPT } from "../format";
 import { CapitalTag, Card, Empty, ErrorBox, StatusBadge, UrgentTag, useMe } from "../components/ui";
-
-const OPEN = ["Pending Review", "In Review", "Info Needed"];
 
 function lastTwelveMonths(rows: RequestSummary[]) {
   const counts = new Map<string, number>();
@@ -60,7 +58,8 @@ export default function Dashboard() {
       .forEach((r) => byType.set(r.urgent_reason ?? "Other", (byType.get(r.urgent_reason ?? "Other") ?? 0) + 1));
     return {
       open: rows.filter((r) => OPEN.includes(r.status)).length,
-      infoNeeded: rows.filter((r) => r.status === "Info Needed").length,
+      sentBack: rows.filter((r) => SEND_BACK_STATUSES.includes(r.status)).length,
+      resubmitted: rows.filter((r) => r.status === "Resubmitted").length,
       thisMonth: rows.filter((r) => monthKeyPT(r.submitted_at) === monthKeyPT(new Date().toISOString())).length,
       opex, capex, ytdTotal: opex + capex,
       months: lastTwelveMonths(rows),
@@ -89,10 +88,15 @@ export default function Dashboard() {
 
       <div className="grid grid-4" style={{ marginBottom: 20 }}>
         <Kpi label="Total requests" value={isLoading ? "—" : rows.length} sub={`${stats.thisMonth} this month`} icon={FileText} accent="var(--ges-teal)" />
-        <Kpi label="Open" value={isLoading ? "—" : stats.open} sub="Pending review, in review or waiting on info" icon={Hourglass} accent="var(--primary)"
+        <Kpi label="Open" value={isLoading ? "—" : stats.open} sub="Pending review, info needed or resubmitted" icon={Hourglass} accent="var(--primary)"
           onClick={() => navigate("/requests?status=open")} />
-        <Kpi label="Info needed" value={isLoading ? "—" : stats.infoNeeded} sub={stats.infoNeeded ? "Waiting on the requester" : "Nothing waiting"} icon={MessageSquareWarning}
-          accent="var(--ges-gold)" onClick={() => navigate("/requests?status=Info%20Needed")} />
+        {me?.is_admin ? (
+          <Kpi label="Resubmitted" value={isLoading ? "—" : stats.resubmitted} sub={stats.resubmitted ? "Edited by the requester, ready to review again" : "Nothing to re-review"}
+            icon={RotateCcw} accent="var(--ges-gold)" onClick={() => navigate("/requests?status=Resubmitted")} />
+        ) : (
+          <Kpi label="Needs your action" value={isLoading ? "—" : stats.sentBack} sub={stats.sentBack ? "Sent back by Purchasing: edit and resubmit" : "Nothing waiting on you"}
+            icon={MessageSquareWarning} accent="var(--ges-gold)" onClick={() => navigate("/requests?status=sent-back")} />
+        )}
         <Kpi label={`Value ${new Date().getFullYear()}`} value={isLoading ? "—" : money(stats.ytdTotal, "USD", true)} sub="Year to date" icon={DollarSign} accent="var(--ges-lime)" />
       </div>
 
@@ -164,7 +168,7 @@ export default function Dashboard() {
                   <tr key={r.request_number} onClick={() => navigate(`/requests/${r.request_number}`)}>
                     <td><Link to={`/requests/${r.request_number}`} className="mono" onClick={(e) => e.stopPropagation()}>{r.request_number}</Link></td>
                     <td><div className="cell-title">{r.supplier_name}</div>{r.is_urgent && <UrgentTag reason={r.urgent_reason} />}</td>
-                    <td className="small"><span className="mono">{r.project_number}</span> · <span className="mono">{r.cost_center}</span></td>
+                    <td className="small"><span className="mono">{r.project_number || "—"}</span> · <span className="mono">{r.cost_center || "—"}</span></td>
                     {me?.is_admin && <td>{r.requester_name}</td>}
                     <td className="num">{money(r.amount)} <CapitalTag capital={r.is_capital_project} /></td>
                     <td><StatusBadge status={r.status} /></td>

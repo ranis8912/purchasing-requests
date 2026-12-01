@@ -1,15 +1,17 @@
 import { forwardRef, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useParams } from "react-router";
 import { Controller, useForm, type Control, type FieldError, type Path } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, FileText, FileUp, Mail, Send, X } from "lucide-react";
-import { getLookups, getRequest, submitRequest, type RequestDetail } from "../api";
+import { AlertTriangle, CheckCircle2, FileText, FileUp, Mail, RotateCcw, Send, Undo2, X } from "lucide-react";
+import {
+  getLookups, getRequest, resubmitRequest, SEND_BACK_STATUSES, submitRequest, type Attachment, type Lookups, type RequestDetail,
+} from "../api";
 import { fileSize, money } from "../format";
 import Combobox from "../components/Combobox";
 import InfoPopover from "../components/InfoPopover";
-import { EmailBadge, ErrorBox, PageLoader, Spinner, useMe, useToast } from "../components/ui";
+import { EmailBadge, Empty, ErrorBox, PageLoader, Spinner, useMe, useToast } from "../components/ui";
 
 const MAX_AGREEMENT_FILES = 3;
 const MAX_SUPPORTING_FILES = 10;
@@ -32,8 +34,10 @@ const schema = z.object({
   is_capital_project: yesNo,
   capital_project_number: z.string().trim().optional(),
   capital_cost_center: z.string().trim().optional(),
-  project_number: z.string().trim().regex(/^\d{9}$/, "Project number must be exactly 9 digits"),
-  cost_center: z.string().trim().regex(/^\d{4}$/, "Task / cost center must be exactly 4 digits"),
+  ip_number: z.string().trim().optional(),
+  // Optional for a capital project (then labelled OPEX number), but checked when filled in.
+  project_number: z.string().trim().regex(/^(\d{9})?$/, "Must be exactly 9 digits"),
+  cost_center: z.string().trim().regex(/^(\d{4})?$/, "Task / cost center must be exactly 4 digits"),
   supplier_name: z.string().trim().min(2, "Supplier name is required"),
   start_date: z.string().min(1, "Start date is required"),
   end_date: z.string().min(1, "End date is required"),
@@ -52,7 +56,10 @@ const schema = z.object({
   if (bad.length) issue("po_recipients", `Not a valid email: ${bad.join(", ")}`);
   if (v.is_po_extension && !v.previous_po) issue("previous_po", "Previous PO is required for an extension / add-on");
   if (v.is_capital_project && !/^\d{9}$/.test(v.capital_project_number ?? "")) issue("capital_project_number", "Capital project number must be exactly 9 digits");
-  if (v.is_capital_project && !/^\d{4}$/.test(v.capital_cost_center ?? "")) issue("capital_cost_center", "Capital task / cost center must be exactly 4 digits");
+  if (v.is_capital_project && !/^\d{2}$/.test(v.capital_cost_center ?? "")) issue("capital_cost_center", "Capital task / cost center must be exactly 2 digits");
+  if (v.is_capital_project && !v.ip_number) issue("ip_number", "IP number is required for a capital project");
+  if (!v.is_capital_project && !v.project_number) issue("project_number", "Project number is required");
+  if (!v.is_capital_project && !v.cost_center) issue("cost_center", "Task / cost center is required");
   if (v.amount >= HIGH_VALUE_AMOUNT && v.legal_review === undefined) issue("legal_review", "Choose Yes or No");
   if (v.start_date && v.end_date && v.end_date < v.start_date) issue("end_date", "End date can't be before the start date");
   if (v.agreement_signed && !v.signature_date) issue("signature_date", "Date of signature is required");
@@ -63,7 +70,7 @@ type FormValues = z.infer<typeof schema>;
 
 const DEFAULTS: Partial<FormValues> = {
   approver_email: "", other_approver_email: "", po_recipients: "", previous_po: "", capital_project_number: "",
-  capital_cost_center: "", project_number: "", cost_center: "",
+  capital_cost_center: "", ip_number: "", project_number: "", cost_center: "",
   supplier_name: "", start_date: "", end_date: "", signature_date: "", is_urgent: false, urgent_reason: "", description: "",
 };
 
@@ -112,9 +119,12 @@ function YesNo({ control, name, label }: { control: Control<FormValues>; name: P
 }
 
 /** One upload area (drag and drop or click). Checks type, size, duplicates and the per-section limit. */
-function FileDrop({ id, label, required, hint, max, files, onChange, error }: {
+function FileDrop({ id, label, required, hint, max, files, onChange, error, existing = [], removed = [], onToggleRemove }: {
   id: string; label: string; required: boolean; hint: string; max: number; files: File[]; onChange: (f: File[]) => void; error?: string;
+  /** Editing: files already on the request. Removing one keeps it on the server, marked removed. */
+  existing?: Attachment[]; removed?: number[]; onToggleRemove?: (id: number) => void;
 }) {
+  const kept = existing.filter((a) => !removed.includes(a.id)).length;
   const input = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
   const [problem, setProblem] = useState("");
@@ -127,7 +137,7 @@ function FileDrop({ id, label, required, hint, max, files, onChange, error }: {
       if (!EXTENSIONS.some((x) => f.name.toLowerCase().endsWith(x))) { setProblem(`"${f.name}" isn't a PDF, Word or Excel file.`); continue; }
       if (f.size > MAX_MB * 1024 * 1024) { setProblem(`"${f.name}" is over ${MAX_MB} MB.`); continue; }
       if (next.some((x) => x.name === f.name && x.size === f.size)) continue;
-      if (next.length >= max) { setProblem(`You can attach up to ${max} files here.`); break; }
+      if (kept + next.length >= max) { setProblem(`You can attach up to ${max} files here.`); break; }
       next.push(f);
     }
     onChange(next);
@@ -151,6 +161,22 @@ function FileDrop({ id, label, required, hint, max, files, onChange, error }: {
           onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
       </div>
       {shown && <span className="field-error" role="alert">{shown}</span>}
+      {existing.length > 0 && (
+        <ul className="files">
+          {existing.map((a) => {
+            const gone = removed.includes(a.id);
+            return (
+              <li key={a.id} className="file" style={gone ? { opacity: 0.6 } : undefined}>
+                <FileText size={20} className="file__icon" aria-hidden />
+                <span className="file__name">{gone ? <s>{a.file_name}</s> : a.file_name}</span>
+                <span className="file__size">{gone ? "Will be removed" : `${fileSize(a.size_bytes)} · attached`}</span>
+                <button type="button" className="btn btn-ghost btn-sm" aria-label={`${gone ? "Keep" : "Remove"} ${a.file_name}`}
+                  onClick={() => onToggleRemove?.(a.id)}>{gone ? <Undo2 size={15} /> : <X size={15} />}</button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {files.length > 0 && (
         <ul className="files">
           {files.map((f) => (
@@ -167,7 +193,7 @@ function FileDrop({ id, label, required, hint, max, files, onChange, error }: {
   );
 }
 
-function Success({ r: submitted, onAnother }: { r: RequestDetail; onAnother: () => void }) {
+function Success({ r: submitted, onAnother, resubmitted }: { r: RequestDetail; onAnother: () => void; resubmitted: boolean }) {
   // The email goes out just after the save; check back until it's Sent or Failed.
   const { data } = useQuery({
     queryKey: ["request", submitted.request_number], queryFn: () => getRequest(submitted.request_number), initialData: submitted,
@@ -178,7 +204,7 @@ function Success({ r: submitted, onAnother }: { r: RequestDetail; onAnother: () 
     <div className="page">
       <div className="card success">
         <div className="success__icon"><CheckCircle2 size={40} aria-hidden /></div>
-        <h1>Requisition submitted</h1>
+        <h1>Requisition {resubmitted ? "resubmitted" : "submitted"}</h1>
         <div className="ref">{r.request_number}</div>
         <p className="muted" style={{ margin: "0 0 8px" }}>
           {r.supplier_name} · {money(r.amount)} · {r.status}
@@ -186,31 +212,82 @@ function Success({ r: submitted, onAnother }: { r: RequestDetail; onAnother: () 
         <p style={{ margin: "0 0 18px" }}><EmailBadge status={r.email_status} /></p>
         <p className="muted">
           {r.email_status === "Sent"
-            ? "Procurement has your requisition and documents. You were copied on the email, and replies from Procurement come straight to you."
+            ? resubmitted
+              ? "Procurement has your changes and the current documents. You were copied on the email."
+              : "Procurement has your requisition and documents. You were copied on the email, and replies from Procurement come straight to you."
             : r.email_status === "Pending"
               ? "Your requisition is saved. Emailing it to Procurement now; this usually takes a few seconds."
               : "Your requisition is saved. The email to Procurement didn't go out yet; the Procurement team can see it and will resend it."}
         </p>
         <div style={{ display: "flex", gap: 10, justifyContent: "center", marginTop: 22 }}>
           <Link to={`/requests/${r.request_number}`} className="btn btn-primary">View requisition</Link>
-          <button type="button" className="btn btn-secondary" onClick={onAnother}>Submit another</button>
+          {resubmitted
+            ? <Link to="/requests" className="btn btn-secondary">Back to requests</Link>
+            : <button type="button" className="btn btn-secondary" onClick={onAnother}>Submit another</button>}
         </div>
       </div>
     </div>
   );
 }
 
+/** Form values from a saved request, for editing it. */
+function toForm(r: RequestDetail, lists: Lookups): Partial<FormValues> {
+  const listed = r.approver_name !== NOT_LISTED.code
+    && lists.approvers.find((a) => a.code.toLowerCase() === r.approver_email.toLowerCase());
+  return {
+    ...DEFAULTS,
+    approver_email: listed ? listed.code : NOT_LISTED.code, other_approver_email: listed ? "" : r.approver_email,
+    po_recipients: r.po_recipients ?? "", is_po_extension: r.is_po_extension, previous_po: r.previous_po ?? "",
+    is_capital_project: r.is_capital_project, capital_project_number: r.capital_project_number ?? "",
+    capital_cost_center: r.capital_cost_center ?? "", ip_number: r.ip_number ?? "",
+    project_number: r.project_number, cost_center: r.cost_center, supplier_name: r.supplier_name,
+    start_date: r.start_date, end_date: r.end_date, agreement_signed: r.agreement_signed, signature_date: r.signature_date ?? "",
+    amount: r.amount, legal_review: r.legal_review ?? undefined, is_urgent: r.is_urgent, urgent_reason: r.urgent_reason ?? "",
+    description: r.description ?? "",
+  };
+}
+
 export default function NewRequest() {
+  const { number } = useParams();
+  const { data: me } = useMe();
+  const lists = useQuery({ queryKey: ["lookups"], queryFn: getLookups, staleTime: 5 * 60_000 });
+  const existing = useQuery({ queryKey: ["request", number], queryFn: () => getRequest(number!), enabled: !!number });
+
+  if (lists.isLoading || existing.isLoading) return <PageLoader />;
+  if (lists.error || !lists.data) return <div className="page"><ErrorBox error={lists.error} /></div>;
+  if (!number) return <RequestForm lists={lists.data} />;
+  if (existing.error || !existing.data) return <div className="page"><ErrorBox error={existing.error} /></div>;
+  const r = existing.data;
+  if (!SEND_BACK_STATUSES.includes(r.status) || r.requester_email !== me?.email) {
+    return (
+      <div className="page"><div className="card">
+        <Empty title="This request can't be edited">
+          <p>Only the requester can edit a request, and only after Purchasing sends it back (Info Needed or Rejected).</p>
+          <Link to={`/requests/${r.request_number}`} className="btn btn-primary">Back to {r.request_number}</Link>
+        </Empty>
+      </div></div>
+    );
+  }
+  return <RequestForm lists={lists.data} existing={r} key={r.request_number} />;
+}
+
+function RequestForm({ lists, existing }: { lists: Lookups; existing?: RequestDetail }) {
   const { data: me } = useMe();
   const toast = useToast();
   const qc = useQueryClient();
-  const { data: lists, isLoading, error } = useQuery({ queryKey: ["lookups"], queryFn: getLookups, staleTime: 5 * 60_000 });
   const [agreementFiles, setAgreementFiles] = useState<File[]>([]);
   const [supportingFiles, setSupportingFiles] = useState<File[]>([]);
+  const [removed, setRemoved] = useState<number[]>([]);
+  const [reply, setReply] = useState("");
   const [done, setDone] = useState<RequestDetail | null>(null);
+  const kept = (existing?.attachments ?? []).filter((a) => a.category !== "po" && !a.removed_at);
+  const keptIn = (cat: Attachment["category"]) => kept.filter((a) => a.category === cat);
+  const keptCount = (cat: Attachment["category"]) => keptIn(cat).filter((a) => !removed.includes(a.id)).length;
+  const toggleRemove = (id: number) => setRemoved((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+  const sentBackNote = existing && [...existing.history].reverse().find((h) => h.new_status === existing.status && h.note)?.note;
 
   const { register, control, handleSubmit, watch, reset, formState: { errors, isValid, isDirty } } = useForm<FormValues>({
-    resolver: zodResolver(schema), defaultValues: DEFAULTS, mode: "onChange",
+    resolver: zodResolver(schema), defaultValues: existing ? toForm(existing, lists) : DEFAULTS, mode: "onChange",
   });
   const [isExtension, isCapital, signed, urgent, amount, approver] =
     watch(["is_po_extension", "is_capital_project", "agreement_signed", "is_urgent", "amount", "approver_email"]);
@@ -220,7 +297,7 @@ export default function NewRequest() {
       const blankToNull = (s?: string) => (s ? s : null);
       const { other_approver_email, ...rest } = v;
       const notListed = v.approver_email === NOT_LISTED.code;
-      return submitRequest({
+      const payload = {
         ...rest,
         approver_email: notListed ? other_approver_email : v.approver_email,
         approver_not_listed: notListed,
@@ -229,13 +306,18 @@ export default function NewRequest() {
         // Hidden answers are dropped so a stale value can't fail server validation.
         capital_project_number: v.is_capital_project ? blankToNull(v.capital_project_number) : null,
         capital_cost_center: v.is_capital_project ? blankToNull(v.capital_cost_center) : null,
+        ip_number: v.is_capital_project ? blankToNull(v.ip_number) : null,
         legal_review: v.amount >= HIGH_VALUE_AMOUNT ? v.legal_review ?? null : null,
         signature_date: blankToNull(v.signature_date), urgent_reason: blankToNull(v.urgent_reason),
         description: blankToNull(v.description),
-      }, agreementFiles, supportingFiles);
+      };
+      return existing
+        ? resubmitRequest(existing.request_number, payload, agreementFiles, supportingFiles, removed, reply)
+        : submitRequest(payload, agreementFiles, supportingFiles);
     },
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ["requests"] });
+      qc.setQueryData(["request", r.request_number], r);
       setDone(r);
       window.scrollTo({ top: 0 });
     },
@@ -243,25 +325,34 @@ export default function NewRequest() {
   });
   // Submit unlocks only once everything required passes validation.
   // The agreement is required once it's signed; otherwise at least one document in either section.
-  const docsMissing = signed ? agreementFiles.length === 0 : agreementFiles.length + supportingFiles.length === 0;
+  const agreementCount = agreementFiles.length + keptCount("agreement");
+  const docsMissing = signed ? agreementCount === 0 : agreementCount + supportingFiles.length + keptCount("supporting") === 0;
   const docsError = signed ? "Attach the fully executed agreement." : "Attach at least one document (agreement or supporting).";
   const canSubmit = isValid && !docsMissing && !mutation.isPending;
-  const touchedDocs = isDirty;
+  const touchedDocs = isDirty || removed.length > 0;
 
   const onSubmit = handleSubmit((v) => mutation.mutate(v));
 
-  if (done) return <Success r={done} onAnother={() => { setDone(null); reset(DEFAULTS); setAgreementFiles([]); setSupportingFiles([]); }} />;
-  if (isLoading) return <PageLoader />;
-  if (error || !lists) return <div className="page"><ErrorBox error={error} /></div>;
+  if (done) return <Success r={done} resubmitted={!!existing} onAnother={() => { setDone(null); reset(DEFAULTS); setAgreementFiles([]); setSupportingFiles([]); }} />;
 
   return (
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>New IT procurement requisition</h1>
+          <h1>{existing ? `Edit and resubmit ${existing.request_number}` : "New IT procurement requisition"}</h1>
           <p>Fields marked <span className="req">*</span> are required. Submit unlocks once every required field is complete.</p>
         </div>
       </div>
+      {existing && (
+        <div className={`alert ${existing.status === "Rejected" ? "alert-danger" : "alert-warn"}`} style={{ marginBottom: 20 }}>
+          <Mail size={18} aria-hidden />
+          <div>
+            <strong>{existing.status === "Rejected" ? "Purchasing rejected this request." : "Purchasing needs more information."}</strong>
+            {sentBackNote && <div className="prose" style={{ marginTop: 4 }}>{sentBackNote}</div>}
+            <div className="small" style={{ marginTop: 4, opacity: 0.85 }}>Every change you make is recorded in the request's history.</div>
+          </div>
+        </div>
+      )}
 
       <form className="card" onSubmit={onSubmit} noValidate>
         <Section step={1} title="Stakeholders" intro="Who approves in Oracle, and who should receive the final PO.">
@@ -337,11 +428,11 @@ export default function NewRequest() {
           ) : <div className="field" />}
           <FileDrop id="agreement" label="Fully Executed Agreement" required={!!signed} max={MAX_AGREEMENT_FILES}
             hint={signed ? "The signed SOW, quote or order form" : "Required once the agreement is signed"}
-            files={agreementFiles} onChange={setAgreementFiles}
+            files={agreementFiles} onChange={setAgreementFiles} existing={keptIn("agreement")} removed={removed} onToggleRemove={toggleRemove}
             error={signed && docsMissing && touchedDocs ? docsError : undefined} />
           <FileDrop id="supporting" label="Supporting Documents" required={false} max={MAX_SUPPORTING_FILES}
             hint="Optional: quotes, unsigned drafts, backup"
-            files={supportingFiles} onChange={setSupportingFiles}
+            files={supportingFiles} onChange={setSupportingFiles} existing={keptIn("supporting")} removed={removed} onToggleRemove={toggleRemove}
             error={!signed && docsMissing && touchedDocs ? docsError : undefined} />
         </Section>
 
@@ -362,14 +453,20 @@ export default function NewRequest() {
             <Field label="Capital project number" required error={errors.capital_project_number} htmlFor="capital_project_number" hint="Exactly 9 digits">
               <input id="capital_project_number" className="input mono" inputMode="numeric" maxLength={9} {...register("capital_project_number")} />
             </Field>
-            <Field label="Capital task / cost center" required error={errors.capital_cost_center} htmlFor="capital_cost_center" hint="Exactly 4 digits">
-              <input id="capital_cost_center" className="input mono" inputMode="numeric" maxLength={4} {...register("capital_cost_center")} />
+            <Field label="Capital task / cost center" required error={errors.capital_cost_center} htmlFor="capital_cost_center" hint="Exactly 2 digits">
+              <input id="capital_cost_center" className="input mono" inputMode="numeric" maxLength={2} {...register("capital_cost_center")} />
             </Field>
+            <Field label="IP number" required error={errors.ip_number} htmlFor="ip_number">
+              <input id="ip_number" className="input mono" {...register("ip_number")} />
+            </Field>
+            <div className="field" />
           </>)}
-          <Field label="Project number" required error={errors.project_number} htmlFor="project_number" hint="Exactly 9 digits">
+          <Field label={isCapital ? "OPEX number" : "Project number"} required={!isCapital} error={errors.project_number} htmlFor="project_number"
+            hint={isCapital ? "Optional for a capital project · exactly 9 digits" : "Exactly 9 digits"}>
             <input id="project_number" className="input mono" inputMode="numeric" maxLength={9} {...register("project_number")} />
           </Field>
-          <Field label="Task / cost center" required error={errors.cost_center} htmlFor="cost_center" hint="Exactly 4 digits">
+          <Field label="Task / cost center" required={!isCapital} error={errors.cost_center} htmlFor="cost_center"
+            hint={isCapital ? "Optional for a capital project · exactly 4 digits" : "Exactly 4 digits"}>
             <input id="cost_center" className="input mono" inputMode="numeric" maxLength={4} {...register("cost_center")} />
           </Field>
         </Section>
@@ -386,6 +483,11 @@ export default function NewRequest() {
           <Field label="Description / notes" span error={errors.description} htmlFor="description" hint="Optional. Anything Procurement should know.">
             <textarea id="description" className="textarea" maxLength={5000} {...register("description")} />
           </Field>
+          {existing && (
+            <Field label="Reply to Purchasing" span htmlFor="reply" hint="Optional. What you changed or added. Shown in the history and the email to Procurement.">
+              <textarea id="reply" className="textarea" maxLength={2000} value={reply} onChange={(e) => setReply(e.target.value)} />
+            </Field>
+          )}
         </Section>
 
         <div className="form-footer">
@@ -396,10 +498,13 @@ export default function NewRequest() {
               : docsMissing && isValid ? docsError : "Complete every required field and attach the documents to submit."}
           </span>
           <div style={{ display: "flex", gap: 10 }}>
-            <button type="button" className="btn btn-secondary" disabled={mutation.isPending}
-              onClick={() => { reset(DEFAULTS); setAgreementFiles([]); setSupportingFiles([]); }}>Clear</button>
+            {existing
+              ? <Link to={`/requests/${existing.request_number}`} className="btn btn-secondary">Cancel</Link>
+              : <button type="button" className="btn btn-secondary" disabled={mutation.isPending}
+                  onClick={() => { reset(DEFAULTS); setAgreementFiles([]); setSupportingFiles([]); }}>Clear</button>}
             <button type="submit" className="btn btn-primary btn-lg" disabled={!canSubmit}>
-              {mutation.isPending ? <><Spinner /> Submitting…</> : <><Send size={17} aria-hidden /> Submit requisition</>}
+              {mutation.isPending ? <><Spinner /> Submitting…</>
+                : existing ? <><RotateCcw size={17} aria-hidden /> Resubmit requisition</> : <><Send size={17} aria-hidden /> Submit requisition</>}
             </button>
           </div>
         </div>
