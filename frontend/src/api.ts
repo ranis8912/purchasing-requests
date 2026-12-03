@@ -65,8 +65,8 @@ export type Attachment = {
 };
 
 // Keep in step with backend/app/models.py
-export const STATUSES = ["Pending Review", "Info Needed", "Resubmitted", "PO Issued", "Rejected"];
-export const OPEN_STATUSES = ["Pending Review", "Info Needed", "Resubmitted"];
+export const STATUSES = ["Pending Review", "Info Needed", "Resubmitted", "REQ Submitted for Approval", "PO Issued", "Rejected"];
+export const OPEN_STATUSES = ["Pending Review", "Info Needed", "Resubmitted", "REQ Submitted for Approval"];
 export const SEND_BACK_STATUSES = ["Info Needed", "Rejected"]; // emailed to the requester, who can edit and resubmit
 
 export type LookupStatus = {

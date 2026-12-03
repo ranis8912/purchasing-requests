@@ -94,7 +94,7 @@ def test_resubmit_document_rules_count_kept_files(client):
 
 def test_statuses_cleaned_up(client):
     statuses = client.get("/api/lookups", headers=ALICE).json()["statuses"]
-    assert statuses == ["Pending Review", "Info Needed", "Resubmitted", "PO Issued", "Rejected"]
+    assert statuses == ["Pending Review", "Info Needed", "Resubmitted", "REQ Submitted for Approval", "PO Issued", "Rejected"]
     n = submit(client, ALICE).json()["request_number"]
     for gone in ["In Review", "Closed", "PO/Req Created", "Contract Signed"]:
         assert client.patch(f"/api/requests/{n}/status", headers=ADMIN, json={"status": gone}).status_code == 422
@@ -116,3 +116,14 @@ def test_retired_statuses_are_moved_at_startup(client):
     assert ra["status"] == "Pending Review" and rb["status"] == "PO Issued"
     assert rb["history"][-1] == {**rb["history"][-1], "old_status": "Closed", "changed_by": "system",
                                  "note": "The 'Closed' status was retired"}
+
+
+def test_req_submitted_for_approval_set_by_hand_without_email(client, monkeypatch):
+    from app.services import email
+    sent = []
+    monkeypatch.setattr(email, "send_sent_back_email", lambda *a: sent.append(a))
+    n = submit(client, ALICE).json()["request_number"]
+    body = client.patch(f"/api/requests/{n}/status", headers=ADMIN, json={"status": "REQ Submitted for Approval"}).json()
+    assert body["status"] == "REQ Submitted for Approval" and body["history"][-1]["email_status"] is None
+    assert sent == []
+    assert send_back(client, n).status_code == 200  # can still be sent back afterwards

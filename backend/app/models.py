@@ -11,8 +11,9 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-STATUSES = ["Pending Review", "Info Needed", "Resubmitted", "PO Issued", "Rejected"]
-OPEN_STATUSES = ["Pending Review", "Info Needed", "Resubmitted"]
+# REQ Submitted for Approval: Purchasing raised the requisition in Oracle and it awaits approval (set by hand, no email).
+STATUSES = ["Pending Review", "Info Needed", "Resubmitted", "REQ Submitted for Approval", "PO Issued", "Rejected"]
+OPEN_STATUSES = ["Pending Review", "Info Needed", "Resubmitted", "REQ Submitted for Approval"]
 # Purchasing sends the request back: the note is emailed to the requester, who can then edit and resubmit.
 SEND_BACK_STATUSES = ["Info Needed", "Rejected"]
 # Set by the app, not picked by hand: PO Issued by "Issue final PO", Resubmitted by the requester's edit.

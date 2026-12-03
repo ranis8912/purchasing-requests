@@ -15,6 +15,7 @@ const STATUS: Record<string, { cls: string; icon: LucideIcon }> = {
   "Pending Review": { cls: "badge-info", icon: CircleDot },
   "Info Needed": { cls: "badge-warn", icon: HelpCircle },
   Resubmitted: { cls: "badge-info", icon: RotateCcw },
+  "REQ Submitted for Approval": { cls: "badge-neutral", icon: Clock },
   "PO Issued": { cls: "badge-ok", icon: FileCheck2 },
   Rejected: { cls: "badge-danger", icon: XCircle },
 };
