@@ -4,9 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Download, FilePlus2, Search, SearchX } from "lucide-react";
 import { listRequests, OPEN_STATUSES, SEND_BACK_STATUSES, STATUSES, type RequestSummary } from "../api";
 import { datePT, day, money } from "../format";
-import { CapitalTag, EmailBadge, Empty, ErrorBox, StatusBadge, UrgentTag, useMe } from "../components/ui";
+import { EmailBadge, Empty, ErrorBox, StatusBadge, UrgentTag, useMe } from "../components/ui";
 
-type SortKey = "request_number" | "submitted_at" | "supplier_name" | "amount" | "status" | "start_date";
+type SortKey = "request_number" | "submitted_at" | "supplier_name" | "amount" | "status" | "start_date" | "approver_name" | "po_number";
 
 export default function Requests() {
   const { data: me } = useMe();
@@ -34,8 +34,8 @@ export default function Requests() {
       (!status || (status === "open" ? OPEN_STATUSES.includes(r.status)
         : status === "sent-back" ? SEND_BACK_STATUSES.includes(r.status) : r.status === status)) &&
       (!urgent || r.is_urgent) &&
-      (!needle || [r.request_number, r.supplier_name, r.project_number, r.cost_center, r.requester_name]
-        .some((v) => v.toLowerCase().includes(needle))));
+      (!needle || [r.request_number, r.supplier_name, r.project_number, r.capital_project_number, r.approver_name, r.approver_email, r.po_number, r.requester_name]
+        .some((v) => (v ?? "").toLowerCase().includes(needle))));
     const val = (r: RequestSummary) => r[sort] ?? "";
     return out.sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * (dir === "asc" ? 1 : -1));
   }, [rows, q, status, urgent, sort, dir]);
@@ -75,7 +75,7 @@ export default function Requests() {
           )}
           <div className="search">
             <Search size={16} aria-hidden />
-            <input className="input" placeholder="Search number, supplier, project, CC…" aria-label="Search requests" value={q} onChange={(e) => set("q", e.target.value)} />
+            <input className="input" placeholder="Search number, supplier, project, approver, PO…" aria-label="Search requests" value={q} onChange={(e) => set("q", e.target.value)} />
           </div>
           <select className="select" aria-label="Status" value={status} onChange={(e) => set("status", e.target.value)}>
             <option value="">All statuses</option>
@@ -106,10 +106,13 @@ export default function Requests() {
                   <tr>
                     {th("request_number", "Request")}
                     {th("supplier_name", "Supplier")}
-                    <th>Project · CC</th>
+                    <th>Project</th>
+                    <th>Capital project</th>
+                    {th("approver_name", "Approver")}
                     {scope === "all" && <th>Requester</th>}
                     {th("amount", "Amount", true)}
                     {th("status", "Status")}
+                    {th("po_number", "PO number")}
                     {th("start_date", "Service start")}
                     {th("submitted_at", "Submitted")}
                   </tr>
@@ -119,10 +122,14 @@ export default function Requests() {
                     <tr key={r.request_number} onClick={() => navigate(`/requests/${r.request_number}`)}>
                       <td><Link to={`/requests/${r.request_number}`} className="mono" onClick={(e) => e.stopPropagation()}>{r.request_number}</Link></td>
                       <td><div className="cell-title">{r.supplier_name}</div>{r.is_urgent && <UrgentTag reason={r.urgent_reason} />}</td>
-                      <td className="small"><span className="mono">{r.project_number || "—"}</span> · <span className="mono">{r.cost_center || "—"}</span></td>
+                      {/* For a capital project, project_number holds the OPEX number the requester entered. */}
+                      <td className="small mono">{r.project_number || "—"}</td>
+                      <td className="small mono">{r.capital_project_number || "—"}</td>
+                      <td>{r.approver_name === "Not in the list" ? r.approver_email : r.approver_name}</td>
                       {scope === "all" && <td>{r.requester_name}</td>}
-                      <td className="num">{money(r.amount)}<div><CapitalTag capital={r.is_capital_project} /></div></td>
-                      <td><StatusBadge status={r.status} />{r.po_number && <div className="small mono" style={{ marginTop: 4 }}>PO {r.po_number}</div>}{me?.is_admin && r.email_status === "Failed" && <div style={{ marginTop: 4 }}><EmailBadge status="Failed" /></div>}</td>
+                      <td className="num">{money(r.amount)}</td>
+                      <td><StatusBadge status={r.status} />{me?.is_admin && r.email_status === "Failed" && <div style={{ marginTop: 4 }}><EmailBadge status="Failed" /></div>}</td>
+                      <td className="small mono">{r.po_number || "—"}</td>
                       <td className="muted">{day(r.start_date)}</td>
                       <td className="muted">{datePT(r.submitted_at)}</td>
                     </tr>

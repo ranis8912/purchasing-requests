@@ -70,6 +70,7 @@ def _add_missing_columns() -> None:
         ("requests", "ip_number"): "TEXT",
         ("status_history", "changes"): "TEXT",
         ("status_history", "email_status"): "VARCHAR(10)",
+        ("requests", "purchase_category"): "VARCHAR(100)",
     }
     with engine.begin() as conn:
         for (table, column), ddl in added.items():

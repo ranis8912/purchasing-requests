@@ -20,8 +20,10 @@ log = logging.getLogger(__name__)
 
 # list name (API) -> sheet name (workbook)
 # Approvers: column A = email (the code), column B = display name.
+# Purchase Categories: column A = category (the code, what's saved), column B = what it includes, separated by ";".
 SHEETS = {
     "approvers": "Approvers",
+    "purchase_categories": "Purchase Categories",
 }
 
 

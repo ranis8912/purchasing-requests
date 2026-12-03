@@ -5,7 +5,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { ArrowRight, DollarSign, FilePlus2, FileText, Hourglass, MessageSquareWarning, RotateCcw } from "lucide-react";
 import { listRequests, OPEN_STATUSES as OPEN, SEND_BACK_STATUSES, type RequestSummary } from "../api";
 import { datePT, greeting, money, monthKeyPT } from "../format";
-import { CapitalTag, Card, Empty, ErrorBox, StatusBadge, UrgentTag, useMe } from "../components/ui";
+import { Card, Empty, ErrorBox, StatusBadge, UrgentTag, useMe } from "../components/ui";
 
 function lastTwelveMonths(rows: RequestSummary[]) {
   const counts = new Map<string, number>();
@@ -162,16 +162,20 @@ export default function Dashboard() {
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Request</th><th>Supplier</th><th>Project · CC</th>{me?.is_admin && <th>Requester</th>}<th className="num">Amount</th><th>Status</th><th>Submitted</th></tr></thead>
+              <thead><tr><th>Request</th><th>Supplier</th><th>Project</th><th>Capital project</th><th>Approver</th>{me?.is_admin && <th>Requester</th>}<th className="num">Amount</th><th>Status</th><th>PO number</th><th>Submitted</th></tr></thead>
               <tbody>
                 {rows.slice(0, 6).map((r) => (
                   <tr key={r.request_number} onClick={() => navigate(`/requests/${r.request_number}`)}>
                     <td><Link to={`/requests/${r.request_number}`} className="mono" onClick={(e) => e.stopPropagation()}>{r.request_number}</Link></td>
                     <td><div className="cell-title">{r.supplier_name}</div>{r.is_urgent && <UrgentTag reason={r.urgent_reason} />}</td>
-                    <td className="small"><span className="mono">{r.project_number || "—"}</span> · <span className="mono">{r.cost_center || "—"}</span></td>
+                    {/* For a capital project, project_number holds the OPEX number the requester entered. */}
+                    <td className="small mono">{r.project_number || "—"}</td>
+                    <td className="small mono">{r.capital_project_number || "—"}</td>
+                    <td>{r.approver_name === "Not in the list" ? r.approver_email : r.approver_name}</td>
                     {me?.is_admin && <td>{r.requester_name}</td>}
-                    <td className="num">{money(r.amount)} <CapitalTag capital={r.is_capital_project} /></td>
+                    <td className="num">{money(r.amount)}</td>
                     <td><StatusBadge status={r.status} /></td>
+                    <td className="small mono">{r.po_number || "—"}</td>
                     <td className="muted">{datePT(r.submitted_at)}</td>
                   </tr>
                 ))}

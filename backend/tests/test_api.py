@@ -248,3 +248,13 @@ def test_approver_match_ignores_capitals(client):
         db.commit()
     body = submit(client, ALICE, approver_email="UPPER.CASE@EXAMPLE.COM").json()
     assert body["approver_name"] == "Upper Case"
+
+
+def test_purchase_category_must_be_on_list(client):
+    body = submit(client, ALICE, purchase_category="hardware").json()
+    assert body["purchase_category"] == "Hardware"  # stored with the list's spelling
+    assert submit(client, ALICE, purchase_category="Retired Category").status_code == 422  # inactive row
+    assert submit(client, ALICE, purchase_category="Made up").status_code == 422
+    assert submit(client, ALICE, purchase_category="").status_code == 422
+    row = next(r for r in client.get("/api/requests?scope=mine", headers=ALICE).json() if r["request_number"] == body["request_number"])
+    assert row["approver_name"] and row["approver_email"] and "capital_project_number" in row

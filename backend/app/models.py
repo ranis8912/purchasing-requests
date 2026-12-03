@@ -52,6 +52,7 @@ class PurchaseRequest(Base):
 
     # Supplier requisition detail
     supplier_name: Mapped[str] = mapped_column(String(200), index=True)
+    purchase_category: Mapped[str | None] = mapped_column(String(100))  # from the Purchase Categories list; None on older rows
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date] = mapped_column(Date)
     agreement_signed: Mapped[bool] = mapped_column(Boolean)

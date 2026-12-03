@@ -28,6 +28,7 @@ class RequestIn(BaseModel):
     ip_number: str | None = None  # capital projects only; no format or length limit
 
     supplier_name: str = Field(min_length=2, max_length=200)
+    purchase_category: str = Field(min_length=1, max_length=100)  # checked against the Purchase Categories list
     start_date: date
     end_date: date
     agreement_signed: bool
@@ -126,15 +127,16 @@ class RequestSummary(BaseModel):
     status: str
     email_status: str
     po_number: str | None
+    approver_email: str
+    approver_name: str
+    capital_project_number: str | None
 
 
 class RequestDetail(RequestSummary):
-    approver_email: str
-    approver_name: str
+    purchase_category: str | None
     po_recipients: str | None
     is_po_extension: bool
     previous_po: str | None
-    capital_project_number: str | None
     capital_cost_center: str | None
     ip_number: str | None
     legal_review: bool | None

@@ -333,6 +333,8 @@ table.table { width: 100%; border-collapse: collapse; }
 .combo-list li.active { background: var(--primary-soft); }
 .combo-list li.selected .mono { color: var(--primary); }
 .combo-list .combo-empty { color: var(--text-3); cursor: default; }
+.combo-stacked { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.combo-stacked .small { line-height: 1.4; }
 
 /* Info popover ("i" button with hover preview / click to pin) */
 .info-pop { position: relative; display: inline-flex; flex-shrink: 0; }

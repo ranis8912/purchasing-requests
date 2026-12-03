@@ -4,6 +4,7 @@ export type Me = { email: string; name: string; is_admin: boolean; demo_mode: bo
 export type Option = { code: string; label: string };
 export type Lookups = {
   approvers: Option[];
+  purchase_categories: Option[]; // label = what the category includes, separated by ";"
   urgent_reasons: string[];
   statuses: string[];
 };
@@ -24,15 +25,16 @@ export type RequestSummary = {
   status: string;
   email_status: "Pending" | "Sent" | "Failed";
   po_number: string | null;
+  approver_email: string;
+  approver_name: string;
+  capital_project_number: string | null;
 };
 
 export type RequestDetail = RequestSummary & {
-  approver_email: string;
-  approver_name: string;
+  purchase_category: string | null;
   po_recipients: string | null;
   is_po_extension: boolean;
   previous_po: string | null;
-  capital_project_number: string | null;
   capital_cost_center: string | null;
   ip_number: string | null;
   legal_review: boolean | null;

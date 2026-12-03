@@ -76,6 +76,7 @@ def body_for(r: PurchaseRequest) -> str:
         ("Approver", f"{r.approver_name} <{r.approver_email}>"),
         ("Additional PO recipients", r.po_recipients),
         ("Supplier", r.supplier_name),
+        ("Purchase category", r.purchase_category),
         ("Service dates", f"{r.start_date} to {r.end_date}"),
         ("Agreement signed", yes_no(r.agreement_signed) + (f" – {r.signature_date}" if r.signature_date else "")),
         ("Total order form / SOW value", money(r.amount)),

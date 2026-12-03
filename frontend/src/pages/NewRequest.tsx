@@ -39,6 +39,7 @@ const schema = z.object({
   project_number: z.string().trim().regex(/^(\d{9})?$/, "Must be exactly 9 digits"),
   cost_center: z.string().trim().regex(/^(\d{4})?$/, "Task / cost center must be exactly 4 digits"),
   supplier_name: z.string().trim().min(2, "Supplier name is required"),
+  purchase_category: z.string().min(1, "Purchase category is required"),
   start_date: z.string().min(1, "Start date is required"),
   end_date: z.string().min(1, "End date is required"),
   agreement_signed: yesNo,
@@ -71,7 +72,7 @@ type FormValues = z.infer<typeof schema>;
 const DEFAULTS: Partial<FormValues> = {
   approver_email: "", other_approver_email: "", po_recipients: "", previous_po: "", capital_project_number: "",
   capital_cost_center: "", ip_number: "", project_number: "", cost_center: "",
-  supplier_name: "", start_date: "", end_date: "", signature_date: "", is_urgent: false, urgent_reason: "", description: "",
+  supplier_name: "", purchase_category: "", start_date: "", end_date: "", signature_date: "", is_urgent: false, urgent_reason: "", description: "",
 };
 
 function Field({ label, error, required, hint, span, htmlFor, children }: {
@@ -241,6 +242,8 @@ function toForm(r: RequestDetail, lists: Lookups): Partial<FormValues> {
     is_capital_project: r.is_capital_project, capital_project_number: r.capital_project_number ?? "",
     capital_cost_center: r.capital_cost_center ?? "", ip_number: r.ip_number ?? "",
     project_number: r.project_number, cost_center: r.cost_center, supplier_name: r.supplier_name,
+    // Older requests have none, and a category may have left the list: then the requester picks again.
+    purchase_category: lists.purchase_categories.some((c) => c.code === r.purchase_category) ? r.purchase_category! : "",
     start_date: r.start_date, end_date: r.end_date, agreement_signed: r.agreement_signed, signature_date: r.signature_date ?? "",
     amount: r.amount, legal_review: r.legal_review ?? undefined, is_urgent: r.is_urgent, urgent_reason: r.urgent_reason ?? "",
     description: r.description ?? "",
@@ -289,8 +292,9 @@ function RequestForm({ lists, existing }: { lists: Lookups; existing?: RequestDe
   const { register, control, handleSubmit, watch, reset, formState: { errors, isValid, isDirty } } = useForm<FormValues>({
     resolver: zodResolver(schema), defaultValues: existing ? toForm(existing, lists) : DEFAULTS, mode: "onChange",
   });
-  const [isExtension, isCapital, signed, urgent, amount, approver] =
-    watch(["is_po_extension", "is_capital_project", "agreement_signed", "is_urgent", "amount", "approver_email"]);
+  const [isExtension, isCapital, signed, urgent, amount, approver, category] =
+    watch(["is_po_extension", "is_capital_project", "agreement_signed", "is_urgent", "amount", "approver_email", "purchase_category"]);
+  const includes = lists.purchase_categories.find((c) => c.code === category)?.label.split(";").map((x) => x.trim()).filter(Boolean) ?? [];
 
   const mutation = useMutation({
     mutationFn: (v: FormValues) => {
@@ -373,6 +377,10 @@ function RequestForm({ lists, existing }: { lists: Lookups; existing?: RequestDe
                 {...register("other_approver_email")} placeholder="name@ges.com" />
             </Field>
           </>)}
+          <div className="alert alert-info" style={{ gridColumn: "1 / -1" }}>
+            <Mail size={18} aria-hidden />
+            <div>Approvers don't get any emails from this portal. If you want your approver to know, add them to <strong>Additional PO recipients</strong> below.</div>
+          </div>
           <Field label="Additional PO recipients" span error={errors.po_recipients} htmlFor="po_recipients"
             hint="Optional. Email addresses of people who should receive the final PO, separated by commas.">
             <input id="po_recipients" className="input" {...register("po_recipients")} placeholder="name@ges.com, other@ges.com" />
@@ -383,6 +391,24 @@ function RequestForm({ lists, existing }: { lists: Lookups; existing?: RequestDe
           <Field label="Supplier name" required span error={errors.supplier_name} htmlFor="supplier_name">
             <input id="supplier_name" className="input" maxLength={200} {...register("supplier_name")} />
           </Field>
+          <Field label="Purchase category" required error={errors.purchase_category} htmlFor="purchase_category"
+            hint="Type what you're buying (e.g. laptop, VoIP) to find its category">
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <Controller control={control} name="purchase_category" render={({ field }) => (
+                  <Combobox id="purchase_category" options={lists.purchase_categories} value={field.value} stacked
+                    invalid={!!errors.purchase_category} onChange={(c) => { field.onChange(c); field.onBlur(); }} placeholder="Search categories" />
+                )} />
+              </div>
+              {includes.length > 0 && (
+                <InfoPopover label={`What ${category} includes`}>
+                  <h4>{category} includes</h4>
+                  <ul>{includes.map((x) => <li key={x}>{x}</li>)}</ul>
+                </InfoPopover>
+              )}
+            </div>
+          </Field>
+          <div className="field" />
           <div className="alert alert-info" style={{ gridColumn: "1 / -1" }}>
             <InfoPopover label="How to get a new supplier set up">
               <h4>New supplier? Get it set up first</h4>

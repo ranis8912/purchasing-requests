@@ -249,7 +249,8 @@ export default function RequestDetail() {
           </Card>
           <Card title="Supplier requisition detail">
             <Dl items={[
-              ["Supplier", r.supplier_name], ["Total value", money(r.amount)],
+              ["Supplier", r.supplier_name], ["Purchase category", r.purchase_category],
+              ["Total value", money(r.amount)],
               ["Service start", day(r.start_date)], ["Service end", day(r.end_date)],
               ["Agreement signed", yesNo(r.agreement_signed)], ["Date of signature", day(r.signature_date)],
               ["Legal / procurement review", r.legal_review === null ? null : yesNo(r.legal_review)],

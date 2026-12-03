@@ -44,7 +44,7 @@ def form(**overrides) -> dict:
     data = {
         "approver_email": "approver.one@example.com", "po_recipients": ["ap@ges.com"],
         "is_po_extension": False, "is_capital_project": False,
-        "project_number": "012345678", "cost_center": "0410", "supplier_name": "Acme Consulting",
+        "project_number": "012345678", "cost_center": "0410", "supplier_name": "Acme Consulting", "purchase_category": "Hardware",
         "start_date": "2026-01-01", "end_date": "2026-12-31", "agreement_signed": False, "amount": 85000,
         "description": "Annual network assessment for all show sites.",
     }

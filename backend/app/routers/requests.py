@@ -105,6 +105,14 @@ def _approver_name(db: Session, data: RequestIn) -> str:
     return approver.label
 
 
+def _check_purchase_category(db: Session, data: RequestIn) -> None:
+    """Must be on the Purchase Categories list; stored with the list's spelling."""
+    found = lookups.find(db, "purchase_categories", data.purchase_category)
+    if not found:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Purchase category is not on the list")
+    data.purchase_category = found.code
+
+
 def _store(r: PurchaseRequest, category: str, uploads: list[tuple[str, bytes]]) -> None:
     for name, content in uploads:
         path = f"{r.request_number}/{uuid.uuid4().hex}{storage.extension(name)}"
@@ -128,6 +136,7 @@ def _check_documents(data: RequestIn, agreement: int, supporting: int) -> None:
 # Fields logged in the edit history, in form order, with the label shown to people.
 TRACKED = {
     "approver_email": "Approver", "po_recipients": "Additional PO recipients", "supplier_name": "Supplier",
+    "purchase_category": "Purchase category",
     "start_date": "Service start", "end_date": "Service end", "agreement_signed": "Agreement signed",
     "signature_date": "Date of signature", "amount": "Total value", "legal_review": "Legal / procurement review",
     "is_po_extension": "PO extension / add-on", "previous_po": "Previous PO", "is_capital_project": "Capital project",
@@ -187,6 +196,7 @@ async def submit_request(
     supporting = await _read_files(supporting_files, "Supporting Documents", s.max_supporting_files)
     _check_documents(data, len(agreement), len(supporting))
     approver_name = _approver_name(db, data)
+    _check_purchase_category(db, data)
 
     r = PurchaseRequest(
         **data.model_dump(exclude={"po_recipients", "approver_not_listed"}),
@@ -310,6 +320,7 @@ async def resubmit_request(
     _check_documents(data, len(agreement) + sum(a.category == "agreement" for a in kept),
                      len(supporting) + sum(a.category == "supporting" for a in kept))
     approver_name = _approver_name(db, data)
+    _check_purchase_category(db, data)
 
     before = _shown(r)
     for field, value in data.model_dump(exclude={"po_recipients", "approver_not_listed"}).items():

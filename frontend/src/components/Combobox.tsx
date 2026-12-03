@@ -3,8 +3,10 @@ import { ChevronDown } from "lucide-react";
 import type { Option } from "../api";
 
 /** Searchable select for long lists (job numbers, cost centers). Type to filter by code or description. */
-export default function Combobox({ id, options, value, onChange, placeholder, invalid }: {
+export default function Combobox({ id, options, value, onChange, placeholder, invalid, stacked }: {
   id?: string; options: Option[]; value: string; onChange: (code: string) => void; placeholder?: string; invalid?: boolean;
+  /** Show the description under each option in small text; the field shows only the code. */
+  stacked?: boolean;
 }) {
   const listId = useId();
   const wrap = useRef<HTMLDivElement>(null);
@@ -27,7 +29,7 @@ export default function Combobox({ id, options, value, onChange, placeholder, in
 
   const pick = (o: Option) => { onChange(o.code); setQuery(""); setOpen(false); };
   // Options without a description (e.g. "Not in the list") show just the code.
-  const shown = selected ? (selected.label ? `${selected.code} — ${selected.label}` : selected.code) : "";
+  const shown = selected ? (selected.label && !stacked ? `${selected.code} — ${selected.label}` : selected.code) : "";
   const display = open ? query : shown;
 
   return (
@@ -53,7 +55,9 @@ export default function Combobox({ id, options, value, onChange, placeholder, in
             <li key={o.code} role="option" aria-selected={o.code === value}
               className={`${i === active ? "active" : ""} ${o.code === value ? "selected" : ""}`}
               onMouseDown={(e) => { e.preventDefault(); pick(o); }} onMouseEnter={() => setActive(i)}>
-              <span className="mono">{o.code}</span><span>{o.label}</span>
+              {stacked
+                ? <span className="combo-stacked"><strong>{o.code}</strong><span className="small muted">{o.label.split(";").map((x) => x.trim()).join(" · ")}</span></span>
+                : <><span className="mono">{o.code}</span><span>{o.label}</span></>}
             </li>
           ))}
         </ul>

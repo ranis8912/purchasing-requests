@@ -9,6 +9,10 @@ SHEETS = {
                   ["approver.two@example.com", "SAMPLE – Approver Two", "Y"],
                   ["approver.three@example.com", "SAMPLE – Approver Three", "Y"],
                   ["former.approver@example.com", "SAMPLE – Former Approver", "N"]]),
+    "Purchase Categories": (["Purchase Category", "Includes", "Active"],
+                    [["Hardware", "Laptops & Desktops; Monitors & Peripherals; Servers", "Y"],
+                     ["Software / SaaS", "SaaS Applications; Developer Tools", "Y"],
+                     ["Retired Category", "Old stuff", "N"]]),
 }
 
 out = Path(__file__).resolve().parent.parent / "sample_data" / "PO Intake Lists.xlsx"
